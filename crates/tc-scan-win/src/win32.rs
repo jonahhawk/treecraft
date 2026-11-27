@@ -233,6 +233,7 @@ trait DirInfo: Copy {
     fn end_of_file(&self) -> i64;
     fn allocation_size(&self) -> i64;
     fn last_write_time(&self) -> i64;
+    fn last_access_time(&self) -> i64;
     fn file_id(&self) -> u64;
 }
 
@@ -259,6 +260,9 @@ impl DirInfo for FILE_ID_BOTH_DIR_INFO {
     }
     fn last_write_time(&self) -> i64 {
         self.LastWriteTime
+    }
+    fn last_access_time(&self) -> i64 {
+        self.LastAccessTime
     }
     fn file_id(&self) -> u64 {
         self.FileId as u64
@@ -287,6 +291,9 @@ impl DirInfo for FILE_ID_EXTD_DIR_INFO {
     }
     fn last_write_time(&self) -> i64 {
         self.LastWriteTime
+    }
+    fn last_access_time(&self) -> i64 {
+        self.LastAccessTime
     }
     fn file_id(&self) -> u64 {
         // NTFS IDs fit in the low 64 bits; dedup is only enabled on NTFS.
@@ -358,6 +365,7 @@ fn entry<T: DirInfo>(info: &T, name: OsString) -> Entry {
         size,
         allocated,
         mtime: filetime_to_unix(info.last_write_time()),
+        atime: filetime_to_unix(info.last_access_time()),
         flags,
     }
 }

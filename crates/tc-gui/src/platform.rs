@@ -94,6 +94,42 @@ fn quote_arg(arg: &str) -> String {
     out
 }
 
+/// Whether the system updates files' last-access times when they are read. `None` if that
+/// cannot be told (on Unix it depends on per-mount options such as `noatime`).
+pub fn access_time_tracking() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW,
+        };
+
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let key = wide(r"SYSTEM\CurrentControlSet\Control\FileSystem");
+        let value = wide("NtfsDisableLastAccessUpdate");
+        let mut data = 0u32;
+        let mut len = size_of::<u32>() as u32;
+        // SAFETY: both strings are NUL-terminated, and `data` is a writable buffer of `len`
+        // bytes, which is what the DWORD-only type filter needs.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&raw mut data).cast(),
+                &mut len,
+            )
+        };
+        // The low bit is "disabled"; the higher bits say whether the user or Windows chose.
+        (status == 0).then_some(data & 1 == 0)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Formats a Unix timestamp as local date and time.
 pub fn format_time(secs: i64) -> String {
     if secs == 0 {

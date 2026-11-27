@@ -327,6 +327,7 @@ mod tests {
             size: 1_000_000,
             allocated: 0,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::empty(),
         }];
         entries.extend((0..10_000).map(|i| Entry {
@@ -334,6 +335,7 @@ mod tests {
             size: 100,
             allocated: 0,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::empty(),
         }));
         t.insert_listing(t.root(), &entries, &mut Vec::new());
@@ -360,6 +362,7 @@ mod tests {
             size: s,
             allocated: s,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::empty(),
         };
         let d = |n: &str| Entry {
@@ -367,6 +370,7 @@ mod tests {
             size: 0,
             allocated: 0,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::DIR,
         };
         let mut subs = Vec::new();

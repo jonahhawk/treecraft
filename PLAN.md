@@ -149,8 +149,8 @@ treecraft/
     tc-analysis/             # extensions, age buckets, top-N, owners, duplicates, search
     tc-snapshot/             # binary snapshot format, diff
     tc-export/               # csv/json/xlsx/html
-    tc-cli/                  # `treecraft` binary
-    tc-gui/                  # `treecraft-gui` binary
+    tc-cli/                  # `treecraft-cli` binary
+    tc-gui/                  # `treecraft` binary
   tools/
     gen-tree/                # synthetic tree generator for tests/benchmarks
   fuzz/                      # cargo-fuzz targets for tc-ntfs, tc-snapshot
@@ -266,10 +266,10 @@ faster scan"). Explorer context menu via registry verbs (P2).
 ### CLI (`tc-cli`)
 
 ```
-treecraft scan C:\ --out c.tcs [--mft|--win32|--portable] [--max-depth N]
-treecraft report c.tcs --format xlsx|csv|json|html --top 100 --depth 3 -o report.xlsx
-treecraft diff old.tcs new.tcs --format csv
-treecraft dupes D:\Photos --min-size 1MB --format json
+treecraft-cli scan C:\ --out c.tcs [--mft|--win32|--portable] [--max-depth N]
+treecraft-cli report c.tcs --format xlsx|csv|json|html --top 100 --depth 3 -o report.xlsx
+treecraft-cli diff old.tcs new.tcs --format csv
+treecraft-cli dupes D:\Photos --min-size 1MB --format json
 ```
 Uses `clap`. Exit codes are non-zero on threshold breach (`--fail-if-larger 500GB`) so it can
 be used in monitoring scripts.
@@ -283,7 +283,7 @@ Durations assume one experienced Rust developer.
 | # | Milestone | Contents | Exit criteria |
 |---|---|---|---|
 | M0 | Setup & spec (1 wk) | Install the toolchain (`rustup`, MSVC target). Workspace, CI (GitHub Actions on Windows/Linux/macOS: fmt, clippy `-D warnings`, test, `cargo-deny`). Write `spec/` feature docs and ADRs. Build `gen-tree`. | CI green; spec reviewed |
-| M1 | Model + portable scan + CLI (2–3 wk) | `tc-model` arena, aggregation, portable parallel walker, `treecraft scan` and text/JSON output | Totals match `du -sb` / PowerShell `Measure-Object` on generated trees; 1M-entry tree scanned with <80 B/entry RSS |
+| M1 | Model + portable scan + CLI (2–3 wk) | `tc-model` arena, aggregation, portable parallel walker, `treecraft-cli scan` and text/JSON output | Totals match `du -sb` / PowerShell `Measure-Object` on generated trees; 1M-entry tree scanned with <80 B/entry RSS |
 | M2 | Windows enumerator (2 wk) | `FileIdExtdDirectoryInfo` scanner, allocated size, hard-link dedup by file ID, reparse points, cloud placeholders untouched, long paths, error capture | Passes the Windows edge-case suite (§4); ~~≥3× faster than the portable walker on C:\~~ (at most 1.8× is possible while opening directories; moved to M5, see Progress) |
 | M3 | GUI MVP (3–4 wk) | eframe app, live tree table, sorting, % bars, unit switching, drive picker, cancel, open-in-Explorer, delete to Recycle Bin | Smooth (≥60 fps) scrolling at 1M rows while a scan is running |
 | M4 | Visualisations (2–3 wk) | Squarified treemap with drill-down and hover, pie/bar chart, extensions, age histogram, top-N | Treemap of 1M files lays out in <200 ms |

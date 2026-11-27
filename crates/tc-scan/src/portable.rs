@@ -71,6 +71,7 @@ impl PortableLister {
             size,
             allocated: size,
             mtime: md.modified().map(unix_secs).unwrap_or(0),
+            atime: md.accessed().map(unix_secs).unwrap_or(0),
             flags,
         };
         self.platform_details(md, &mut entry);

@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "treecraft-gui"
+name = "treecraft"
 path = "src/main.rs"
 
 [dependencies]
@@ -29,6 +29,11 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# Embeds assets/icon.ico in the .exe so Explorer and the taskbar show it. Needs rc.exe from the
+# Windows SDK, which MSVC toolchains already have.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [lints]
 workspace = true

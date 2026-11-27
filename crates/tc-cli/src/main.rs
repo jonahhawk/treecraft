@@ -1,4 +1,4 @@
-//! `treecraft` command-line interface.
+//! `treecraft-cli` command-line interface.
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use tc_scan::{ScanOptions, ScanStats, SharedTree, new_tree};
 use tc_scan_win::ScannerKind;
 
 #[derive(Debug, Parser)]
-#[command(name = "treecraft", version, about = "Disk space analyzer")]
+#[command(name = "treecraft-cli", version, about = "Disk space analyzer")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -249,6 +249,7 @@ fn node_json(tree: &Tree, id: NodeId, depth: usize, top: usize, sort: SortKey) -
         "files": n.files(),
         "dirs": n.dirs(),
         "mtime": n.mtime(),
+        "atime": n.atime(),
     });
     let flags = n.flags();
     for (flag, key) in [

@@ -589,6 +589,7 @@ fn entry(s: &FileSummary, name: &FileName) -> Entry {
         size,
         allocated,
         mtime: filetime_to_unix(s.modified),
+        atime: filetime_to_unix(s.accessed),
         flags,
     }
 }

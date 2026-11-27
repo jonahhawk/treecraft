@@ -1,0 +1,16 @@
+[package]
+name = "gen-icon"
+description = "Renders the Treecraft app icon (PNG and multi-size ICO)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+[lints]
+workspace = true

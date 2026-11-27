@@ -19,7 +19,7 @@ fn fixture() -> tempfile::TempDir {
 }
 
 fn treecraft(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_treecraft"))
+    Command::new(env!("CARGO_BIN_EXE_treecraft-cli"))
         .args(args)
         .output()
         .unwrap()

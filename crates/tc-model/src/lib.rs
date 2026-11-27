@@ -5,11 +5,13 @@
 //! correct totals for what has been seen so far.
 
 mod format;
+mod matches;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 pub use format::{format_count, format_size};
+pub use matches::{Criteria, Matches, Membership};
 
 /// Index of a node in a [`Tree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -82,6 +84,9 @@ pub struct Entry {
     pub allocated: u64,
     /// Last modification time, seconds since the Unix epoch (0 = unknown).
     pub mtime: i64,
+    /// Last access time, seconds since the Unix epoch (0 = unknown). Only approximate: file
+    /// systems update it lazily, or not at all.
+    pub atime: i64,
     pub flags: NodeFlags,
 }
 
@@ -104,6 +109,9 @@ pub struct Node {
     flags: NodeFlags,
     files: u32,
     dirs: u32,
+    /// Seconds since the Unix epoch, 0 = unknown. 32 bits (good until 2106) fill what would
+    /// otherwise be padding, so access times cost no memory.
+    atime: u32,
     size: u64,
     allocated: u64,
     mtime: i64,
@@ -127,6 +135,17 @@ impl Node {
     pub fn mtime(&self) -> i64 {
         self.mtime
     }
+    /// Last access time, seconds since the Unix epoch (0 = unknown). See [`Entry::atime`].
+    pub fn atime(&self) -> i64 {
+        self.atime.into()
+    }
+    /// The node's own time of the given kind (0 = unknown).
+    pub fn time(&self, kind: TimeKind) -> i64 {
+        match kind {
+            TimeKind::Modified => self.mtime,
+            TimeKind::Accessed => self.atime(),
+        }
+    }
     pub fn flags(&self) -> NodeFlags {
         self.flags
     }
@@ -136,6 +155,13 @@ impl Node {
     pub fn has_children(&self) -> bool {
         self.first_child != NodeId::NONE
     }
+}
+
+/// Which of a node's timestamps to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TimeKind {
+    Modified,
+    Accessed,
 }
 
 /// Column to sort children by.
@@ -180,6 +206,7 @@ impl Tree {
             size: 0,
             allocated: 0,
             mtime: 0,
+            atime: 0,
         });
         tree
     }
@@ -280,6 +307,36 @@ impl Tree {
         self.generation += 1;
     }
 
+    /// The newest time of `kind` in each node's subtree, indexed by [`NodeId::index`]
+    /// (0 = unknown).
+    ///
+    /// A folder's own modification time only changes when entries are added to or removed from
+    /// it directly, so it says little about how recently its contents changed; this rolls the
+    /// times of everything below it up instead. For [`TimeKind::Accessed`] only files count,
+    /// because merely listing a folder (as a scan does) can update its access time.
+    pub fn newest_in_subtree(&self, kind: TimeKind) -> Vec<i64> {
+        let mut newest: Vec<i64> = self
+            .nodes
+            .iter()
+            .map(|n| match kind {
+                TimeKind::Modified => n.mtime,
+                TimeKind::Accessed if n.is_dir() => 0,
+                TimeKind::Accessed => n.atime(),
+            })
+            .collect();
+        // A node is always inserted after its parent, so one backwards pass sees every child
+        // before its parent.
+        for i in (1..self.nodes.len()).rev() {
+            let n = &self.nodes[i];
+            if n.flags.contains(NodeFlags::REMOVED) {
+                continue;
+            }
+            let p = n.parent as usize;
+            newest[p] = newest[p].max(newest[i]);
+        }
+        newest
+    }
+
     /// Inserts the listing of directory `parent` and adds its totals to every ancestor.
     ///
     /// For each entry that [`Entry::is_traversable_dir`], the new node's id is pushed to
@@ -305,6 +362,7 @@ impl Tree {
                 size: e.size,
                 allocated: e.allocated,
                 mtime: e.mtime,
+                atime: e.atime.clamp(0, u32::MAX.into()) as u32,
             });
             size += e.size;
             allocated += e.allocated;
@@ -433,6 +491,7 @@ mod tests {
             size,
             allocated: size.div_ceil(4096) * 4096,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::empty(),
         }
     }
@@ -443,6 +502,7 @@ mod tests {
             size: 0,
             allocated: 0,
             mtime: 0,
+            atime: 0,
             flags: NodeFlags::DIR,
         }
     }
@@ -535,6 +595,71 @@ mod tests {
         assert_eq!(t.node(t.root()).size(), 5010);
         assert_eq!(t.node(t.root()).dirs(), 0);
         assert_eq!(t.children(t.root()).count(), 2);
+    }
+
+    #[test]
+    fn newest_times_roll_up() {
+        let timed = |name: &str, mtime, atime, flags| Entry {
+            name: name.into(),
+            size: 1,
+            allocated: 1,
+            mtime,
+            atime,
+            flags,
+        };
+        let mut t = Tree::new(Path::new("/r"));
+        let mut subs = Vec::new();
+        t.insert_listing(
+            t.root(),
+            &[
+                timed("old.txt", 100, 150, NodeFlags::empty()),
+                timed("sub", 900, 9000, NodeFlags::DIR),
+            ],
+            &mut subs,
+        );
+        let sub = subs[0];
+        subs.clear();
+        t.insert_listing(
+            sub,
+            &[
+                timed("new.txt", 500, 700, NodeFlags::empty()),
+                timed("gone", 1, 1, NodeFlags::DIR),
+            ],
+            &mut subs,
+        );
+        let gone = subs[0];
+        t.insert_listing(
+            gone,
+            &[timed("x", 5000, 5000, NodeFlags::empty())],
+            &mut Vec::new(),
+        );
+
+        let m = t.newest_in_subtree(TimeKind::Modified);
+        assert_eq!(m[t.root().index()], 5000);
+        assert_eq!(m[sub.index()], 5000);
+        // Folders' own access times are ignored; only files count.
+        let a = t.newest_in_subtree(TimeKind::Accessed);
+        assert_eq!(a[sub.index()], 5000);
+
+        t.remove(gone);
+        let m = t.newest_in_subtree(TimeKind::Modified);
+        assert_eq!(m[sub.index()], 900, "the folder's own time still counts");
+        assert_eq!(m[t.root().index()], 900);
+        let a = t.newest_in_subtree(TimeKind::Accessed);
+        assert_eq!(a[sub.index()], 700);
+        assert_eq!(a[t.root().index()], 700);
+    }
+
+    #[test]
+    fn access_times_are_clamped() {
+        let mut t = Tree::new(Path::new("/r"));
+        let mut e = file("a", 1);
+        e.atime = -5;
+        let mut f = file("b", 1);
+        f.atime = i64::MAX;
+        t.insert_listing(t.root(), &[e, f], &mut Vec::new());
+        let times: Vec<i64> = t.children(t.root()).map(|c| t.node(c).atime()).collect();
+        assert_eq!(times, [i64::from(u32::MAX), 0]);
     }
 
     #[test]

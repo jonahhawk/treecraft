@@ -377,6 +377,9 @@ impl<'a> Attribute<'a> {
 pub struct StandardInformation {
     /// Last write time in FILETIME units (100 ns since 1601).
     pub modified: i64,
+    /// Last access time in FILETIME units. NTFS writes it to disk lazily (it can lag by an
+    /// hour) and may not update it at all, so treat it as approximate.
+    pub accessed: i64,
     /// Win32 file attribute bits (`FILE_ATTRIBUTE_*`).
     pub attributes: u32,
 }
@@ -385,6 +388,7 @@ impl StandardInformation {
     pub fn parse(v: &[u8]) -> Result<Self> {
         Ok(Self {
             modified: i64_at(v, 0x08)?,
+            accessed: i64_at(v, 0x18)?,
             attributes: u32_at(v, 0x20)?,
         })
     }
@@ -511,6 +515,8 @@ pub struct FileSummary {
     /// Names other than DOS 8.3 aliases. More than one means hard links.
     pub names: Vec<FileName>,
     pub modified: i64,
+    /// Approximate; see [`StandardInformation::accessed`].
+    pub accessed: i64,
     pub attributes: u32,
     /// Logical size of the unnamed data stream.
     pub size: u64,
@@ -537,6 +543,7 @@ impl FileSummary {
                 (attr::STANDARD_INFORMATION, Body::Resident(v)) => {
                     let si = StandardInformation::parse(v)?;
                     self.modified = si.modified;
+                    self.accessed = si.accessed;
                     self.attributes = si.attributes;
                 }
                 (attr::FILE_NAME, Body::Resident(v)) => {

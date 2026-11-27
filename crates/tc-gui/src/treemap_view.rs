@@ -7,6 +7,7 @@ use tc_analysis::treemap::{Cell, LayoutOptions, Rect, layout};
 use tc_model::{NodeId, Tree, format_size};
 
 use crate::app::Action;
+use crate::coloring::{ChartStyle, ColorKey};
 
 const REBUILD_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -16,8 +17,9 @@ pub struct TreemapView {
     /// Fill colour and optional label per cell, computed with the layout so painting a frame
     /// is cheap and holds the tree lock only briefly.
     looks: Vec<(Color32, Option<String>)>,
-    /// (tree generation, root, size in px, allocated, dark mode) of the current layout.
-    key: Option<(u64, NodeId, [i32; 2], bool, bool)>,
+    /// (tree generation, root, size in px, allocated, dark mode, colouring) of the current
+    /// layout.
+    key: Option<(u64, NodeId, [i32; 2], bool, bool, ColorKey)>,
     built_at: Instant,
 }
 
@@ -49,16 +51,24 @@ impl TreemapView {
         tree: &Tree,
         root: NodeId,
         selected: Option<NodeId>,
-        allocated: bool,
+        style: ChartStyle<'_>,
         actions: &mut Vec<Action>,
     ) {
+        let ChartStyle {
+            allocated,
+            coloring,
+            ..
+        } = style;
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
         let size = [rect.width() as i32, rect.height() as i32];
         let dark = ui.visuals().dark_mode;
-        let key = (tree.generation(), root, size, allocated, dark);
-        let same_view = self
-            .key
-            .is_some_and(|k| (k.1, k.2, k.3, k.4) == (root, size, allocated, dark));
+        let bg = ui.visuals().extreme_bg_color;
+        let colors = style.key();
+        let key = (tree.generation(), root, size, allocated, dark, colors);
+        // The data behind the colours follows the tree; only the chosen look makes a new view.
+        let same_view = self.key.is_some_and(|k| {
+            (k.1, k.2, k.3, k.4, k.5.look) == (root, size, allocated, dark, colors.look)
+        });
         // While a scan is changing the tree, relayout at most every REBUILD_INTERVAL.
         if self.key != Some(key) && (!same_view || self.built_at.elapsed() >= REBUILD_INTERVAL) {
             let opts = LayoutOptions {
@@ -73,7 +83,10 @@ impl TreemapView {
                 .map(|c| {
                     let label = (c.rect.w > 50.0 && c.rect.h > 14.0)
                         .then(|| tree.name(c.id).to_string_lossy().into_owned());
-                    (cell_color(tree, c, dark), label)
+                    let fill = coloring
+                        .fill(tree, c.id, dark)
+                        .unwrap_or_else(|| node_color(tree, c.id, c.is_dir, c.depth, dark));
+                    (style.dim(c.id, fill, bg), label)
                 })
                 .collect();
             self.key = Some(key);
@@ -81,7 +94,7 @@ impl TreemapView {
         }
 
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
+        painter.rect_filled(rect, 0.0, bg);
         let font = egui::FontId::proportional(11.0);
         let text_color = if dark {
             Color32::from_gray(235)
@@ -105,7 +118,7 @@ impl TreemapView {
                     egui::Align2::LEFT_TOP,
                     label,
                     font.clone(),
-                    text_color,
+                    style.text(cell.id, *fill, text_color),
                 );
             }
         }
@@ -135,9 +148,13 @@ impl TreemapView {
                 size as f64 * 100.0 / root_size as f64
             };
             let path = tree.path(cell.id);
+            let age = coloring.describe(tree, cell.id);
             response.clone().on_hover_ui_at_pointer(|ui| {
                 ui.label(path.display().to_string());
                 ui.label(format!("{}  ({pct:.1} % of view)", format_size(size)));
+                if let Some(age) = age {
+                    ui.label(age);
+                }
             });
         }
         if self.cells.is_empty() {
@@ -177,7 +194,7 @@ impl TreemapView {
     }
 }
 
-fn value(tree: &Tree, id: NodeId, allocated: bool) -> u64 {
+pub(crate) fn value(tree: &Tree, id: NodeId, allocated: bool) -> u64 {
     if allocated {
         tree.node(id).allocated()
     } else {
@@ -185,7 +202,7 @@ fn value(tree: &Tree, id: NodeId, allocated: bool) -> u64 {
     }
 }
 
-fn darken(c: Color32, f: f32) -> Color32 {
+pub(crate) fn darken(c: Color32, f: f32) -> Color32 {
     let s = |v: u8| (f32::from(v) * f) as u8;
     Color32::from_rgb(s(c.r()), s(c.g()), s(c.b()))
 }
@@ -195,17 +212,17 @@ fn to_egui(r: Rect) -> egui::Rect {
 }
 
 /// Folders are grey, darker with depth; files are coloured by extension.
-fn cell_color(tree: &Tree, cell: &Cell, dark: bool) -> Color32 {
-    if cell.is_dir {
+pub(crate) fn node_color(tree: &Tree, id: NodeId, is_dir: bool, depth: u32, dark: bool) -> Color32 {
+    if is_dir {
         let base = if dark { 70u8 } else { 200 };
-        let shade = (cell.depth.min(8) * 6) as u8;
+        let shade = (depth.min(8) * 6) as u8;
         return Color32::from_gray(if dark {
             base.saturating_add(shade)
         } else {
             base.saturating_sub(shade)
         });
     }
-    let hue = match tc_analysis::extension(tree.name(cell.id)) {
+    let hue = match tc_analysis::extension(tree.name(id)) {
         Some(ext) => {
             // FNV-1a hash of the extension picks a stable hue.
             let h = ext.bytes().fold(0x811c_9dc5u32, |h, b| {

@@ -69,6 +69,8 @@ fn non_resident(type_code: u32, n: &NonRes<'_>) -> Vec<u8> {
 fn std_info(modified: i64, attributes: u32) -> Vec<u8> {
     let mut v = vec![0u8; 0x48];
     v[0x08..0x10].copy_from_slice(&modified.to_le_bytes());
+    // Last access: one second (in FILETIME units) after the last write.
+    v[0x18..0x20].copy_from_slice(&(modified + 10_000_000).to_le_bytes());
     v[0x20..0x24].copy_from_slice(&attributes.to_le_bytes());
     resident(attr::STANDARD_INFORMATION, "", &v)
 }
@@ -197,6 +199,7 @@ fn file_with_long_short_and_hard_link_names() {
     assert_eq!(s.sequence, 7);
     assert!(!s.is_directory);
     assert_eq!(s.modified, 133_000_000_000_000_000);
+    assert_eq!(s.accessed, 133_000_000_010_000_000);
     assert_eq!(s.attributes, 0x20);
     let names: Vec<String> = s
         .names

@@ -1,5 +1,6 @@
 //! Analyses over a scanned tree: extensions, age, top-N, owners, search, duplicates.
 
+pub mod sunburst;
 pub mod treemap;
 
 use std::ffi::OsStr;

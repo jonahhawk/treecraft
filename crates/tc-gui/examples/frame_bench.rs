@@ -59,6 +59,7 @@ fn main() {
             size: 0,
             allocated: 0,
             mtime: 1_700_000_000,
+            atime: 0,
             flags: NodeFlags::DIR,
         })
         .collect();
@@ -73,6 +74,7 @@ fn main() {
                     size,
                     allocated: size.div_ceil(4096) * 4096,
                     mtime: 1_700_000_000 + f as i64,
+                    atime: 0,
                     flags: NodeFlags::empty(),
                 }
             })
@@ -86,6 +88,13 @@ fn main() {
         view.expand(id);
     }
     let mut treemap = TreemapView::new();
+    let coloring = tc_gui::coloring::Coloring::new();
+    let filter = tc_gui::filter::Filter::new();
+    let style = tc_gui::coloring::ChartStyle {
+        allocated: false,
+        coloring: &coloring,
+        filter: &filter,
+    };
     let shared = SharedTree::new(tree);
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
@@ -111,10 +120,10 @@ fn main() {
             egui::Panel::right("treemap")
                 .default_size(440.0)
                 .show(ui, |ui| {
-                    treemap.ui(ui, &tree, tree.root(), None, false, &mut actions);
+                    treemap.ui(ui, &tree, tree.root(), None, style, &mut actions);
                 });
             egui::CentralPanel::default().show(ui, |ui| {
-                view.ui(ui, &tree, None, false, &mut actions);
+                view.ui(ui, &tree, None, false, &filter, &mut actions);
             });
         });
         let _primitives = ctx.tessellate(output.shapes, output.pixels_per_point);

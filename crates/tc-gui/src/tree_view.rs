@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
-use tc_model::{NodeFlags, NodeId, SortKey, Tree, format_count, format_size};
+use tc_model::{Membership, NodeFlags, NodeId, SortKey, Tree, format_count, format_size};
 
 use crate::app::Action;
+use crate::filter::Filter;
 use crate::platform::format_time;
 
 /// How often the visible rows are rebuilt while the tree is changing.
@@ -33,6 +34,8 @@ pub struct TreeView {
     /// Nodes expanded or collapsed since the last rebuild. Their segments, and their
     /// ancestors', no longer match what is visible.
     invalid: Vec<NodeId>,
+    /// [`Filter::stamp`] the rows were built with.
+    filter_stamp: u64,
 }
 
 /// A visible row: the node and its depth below the root.
@@ -67,6 +70,7 @@ impl TreeView {
             scroll_offset: None,
             segments: HashMap::new(),
             invalid: Vec::new(),
+            filter_stamp: 0,
         }
     }
 
@@ -133,7 +137,13 @@ impl TreeView {
         self.rows.len()
     }
 
-    fn rebuild_if_needed(&mut self, tree: &Tree) {
+    fn rebuild_if_needed(&mut self, tree: &Tree, filter: &Filter) {
+        if self.filter_stamp != filter.stamp() {
+            // Which rows are hidden changed, which the cached segments know nothing about.
+            self.filter_stamp = filter.stamp();
+            self.segments.clear();
+            self.dirty = true;
+        }
         let changed = self.built_generation != Some(tree.generation());
         let due = self.built_generation.is_none() || self.built_at.elapsed() >= REBUILD_INTERVAL;
         if !(self.dirty || changed && due) {
@@ -150,7 +160,7 @@ impl TreeView {
         self.rows.clear();
         self.rows.push((root, 0));
         if self.expanded.contains(&root) {
-            self.ensure_segment(tree, root, 0);
+            self.ensure_segment(tree, filter, root, 0);
             self.rows.extend_from_slice(&self.segments[&root].1);
         }
         self.built_generation = Some(tree.generation());
@@ -159,7 +169,7 @@ impl TreeView {
     }
 
     /// Makes sure the cached segment of expanded node `id` (at `depth`) is current.
-    fn ensure_segment(&mut self, tree: &Tree, id: NodeId, depth: u16) {
+    fn ensure_segment(&mut self, tree: &Tree, filter: &Filter, id: NodeId, depth: u16) {
         let sig = signature(tree, id);
         if self.segments.get(&id).is_some_and(|(s, _)| *s == sig) {
             return;
@@ -167,10 +177,13 @@ impl TreeView {
         let children = tree.sorted_children(id, self.sort, self.reverse);
         let mut segment = Vec::with_capacity(children.len());
         for c in children {
+            if filter.hides(c) {
+                continue;
+            }
             segment.push((c, depth + 1));
             // Only folders can be expanded; skipping the set lookup for files matters at 1M rows.
             if tree.node(c).is_dir() && self.expanded.contains(&c) {
-                self.ensure_segment(tree, c, depth + 1);
+                self.ensure_segment(tree, filter, c, depth + 1);
                 segment.extend_from_slice(&self.segments[&c].1);
             }
         }
@@ -188,9 +201,10 @@ impl TreeView {
         tree: &Tree,
         selected: Option<NodeId>,
         allocated: bool,
+        filter: &Filter,
         actions: &mut Vec<Action>,
     ) {
-        self.rebuild_if_needed(tree);
+        self.rebuild_if_needed(tree, filter);
 
         let mut table = TableBuilder::new(ui)
             .striped(true)
@@ -289,6 +303,8 @@ impl TreeView {
                             text = text.color(Color32::from_rgb(220, 90, 70));
                         } else if flags.contains(NodeFlags::LINK)
                             || flags.contains(NodeFlags::HIDDEN)
+                            // Shown only because something below it passes the filter.
+                            || filter.membership(id) == Membership::Contains
                         {
                             text = text.weak();
                         }
@@ -451,6 +467,7 @@ mod tests {
             size,
             allocated: size,
             mtime: 0,
+            atime: 0,
             flags: if dir {
                 NodeFlags::DIR
             } else {
@@ -476,7 +493,7 @@ mod tests {
 
     fn check(view: &mut TreeView, tree: &Tree) {
         view.mark_dirty();
-        view.rebuild_if_needed(tree);
+        view.rebuild_if_needed(tree, &Filter::new());
         assert_eq!(view.rows, expected(view, tree));
     }
 

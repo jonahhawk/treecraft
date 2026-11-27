@@ -10,7 +10,10 @@ use tc_model::{NodeId, SortKey, format_count, format_size};
 use tc_scan::{ScanHandle, ScanOptions, ScanProgress, ScanStats, SharedTree, new_tree};
 use tc_scan_win::{Drive, ScannerKind};
 
+use crate::coloring::{ChartStyle, ColorMode, Coloring};
+use crate::filter::Filter;
 use crate::platform::show_in_file_manager;
+use crate::sunburst_view::SunburstView;
 use crate::tree_view::TreeView;
 use crate::treemap_view::TreemapView;
 
@@ -27,6 +30,13 @@ pub enum Action {
     Sort(SortKey),
     ShowInFileManager(PathBuf),
     AskDelete(NodeId),
+}
+
+/// How the folder shown beside the table is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chart {
+    Treemap,
+    Sunburst,
 }
 
 /// One scanned (or scanning) root.
@@ -62,6 +72,12 @@ pub struct App {
     session: Option<Session>,
     tree_view: TreeView,
     treemap: TreemapView,
+    sunburst: SunburstView,
+    chart: Chart,
+    coloring: Coloring,
+    filter: Filter,
+    /// Whether the system records last-access times, if that can be told.
+    access_tracking: Option<bool>,
     selected: Option<NodeId>,
     treemap_root: Option<NodeId>,
     confirm_delete: Option<NodeId>,
@@ -90,6 +106,11 @@ impl App {
             session: None,
             tree_view: TreeView::new(),
             treemap: TreemapView::new(),
+            sunburst: SunburstView::new(),
+            chart: Chart::Treemap,
+            coloring: Coloring::new(),
+            filter: Filter::new(),
+            access_tracking: crate::platform::access_time_tracking(),
             selected: None,
             treemap_root: None,
             confirm_delete: None,
@@ -140,6 +161,9 @@ impl App {
         });
         self.tree_view.reset(root_id);
         self.treemap.reset();
+        self.sunburst.reset();
+        self.coloring.reset();
+        self.filter.reset();
         self.selected = Some(root_id);
         self.treemap_root = Some(root_id);
         self.message = None;
@@ -295,7 +319,7 @@ impl App {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.path_input)
                     .hint_text("Folder to scan")
-                    .desired_width((ui.available_width() - 430.0).max(160.0)),
+                    .desired_width((ui.available_width() - 640.0).max(160.0)),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if scanning {
@@ -353,6 +377,20 @@ impl App {
             {
                 self.allocated = true;
             }
+            ui.separator();
+            egui::ComboBox::from_id_salt("color")
+                .selected_text(format!("Color: {}", self.coloring.mode.label()))
+                .width(190.0)
+                .show_ui(ui, |ui| {
+                    for mode in [ColorMode::Kind, ColorMode::Modified, ColorMode::Accessed] {
+                        ui.selectable_value(&mut self.coloring.mode, mode, mode.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "What the chart colours mean: file types, or how long ago files were \
+                     last modified or read (bright is recent, grey is old).",
+                );
         });
     }
 
@@ -545,6 +583,10 @@ impl eframe::App for App {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(4.0);
             self.toolbar(ui);
+            if self.session.is_some() {
+                self.filter
+                    .ui(ui, self.coloring.time_kind(), self.allocated);
+            }
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -553,6 +595,13 @@ impl eframe::App for App {
         if let Some(session) = &self.session {
             let tree = session.tree.read();
             let root = self.treemap_root.unwrap_or(tree.root());
+            self.coloring.refresh(&tree, session.is_scanning());
+            self.filter.refresh(
+                &tree,
+                self.coloring.time_kind(),
+                self.allocated,
+                session.is_scanning(),
+            );
             egui::Panel::right("treemap")
                 .resizable(true)
                 .default_size(440.0)
@@ -567,14 +616,40 @@ impl eframe::App for App {
                                 parent.expect("button enabled only with a parent"),
                             ));
                         }
-                        ui.add(egui::Label::new(tree.path(root).display().to_string()).truncate());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.selectable_value(&mut self.chart, Chart::Sunburst, "Sunburst");
+                            ui.selectable_value(&mut self.chart, Chart::Treemap, "Treemap");
+                            ui.add(
+                                egui::Label::new(tree.path(root).display().to_string()).truncate(),
+                            );
+                        });
                     });
-                    self.treemap
-                        .ui(ui, &tree, root, self.selected, self.allocated, &mut actions);
+                    self.coloring.legend(ui, self.access_tracking);
+                    let style = ChartStyle {
+                        allocated: self.allocated,
+                        coloring: &self.coloring,
+                        filter: &self.filter,
+                    };
+                    match self.chart {
+                        Chart::Treemap => {
+                            self.treemap
+                                .ui(ui, &tree, root, self.selected, style, &mut actions)
+                        }
+                        Chart::Sunburst => {
+                            self.sunburst
+                                .ui(ui, &tree, root, self.selected, style, &mut actions)
+                        }
+                    }
                 });
             egui::CentralPanel::default().show(ui, |ui| {
-                self.tree_view
-                    .ui(ui, &tree, self.selected, self.allocated, &mut actions);
+                self.tree_view.ui(
+                    ui,
+                    &tree,
+                    self.selected,
+                    self.allocated,
+                    &self.filter,
+                    &mut actions,
+                );
             });
             if session.is_scanning() || self.tree_view.is_stale(&tree) {
                 ctx.request_repaint_after(Duration::from_millis(250));
